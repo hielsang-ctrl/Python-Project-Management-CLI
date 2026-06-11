@@ -1,0 +1,45 @@
+{
+  "users": [
+    {
+      "id": 1,
+      "name": "Alice",
+      "email": "alice@email.com"
+    },
+    {
+      "id": 2,
+      "name": "Bob",
+      "email": "bob@email.com"
+    }
+  ],
+  "projects": [
+    {
+      "id": 1,
+      "title": "Website Redesign",
+      "description": "Redesign the company website",
+      "due_date": "2025-12-01",
+      "owner_id": 1,
+      "tasks": [
+        {
+          "id": 1,
+          "title": "Design mockups",
+          "assigned_to_id": 1,
+          "status": "in_progress"
+        },
+        {
+          "id": 2,
+          "title": "Implement frontend",
+          "assigned_to_id": 2,
+          "status": "todo"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Mobile App",
+      "description": "Build iOS and Android app",
+      "due_date": "2025-10-15",
+      "owner_id": 2,
+      "tasks": []
+    }
+  ]
+}
