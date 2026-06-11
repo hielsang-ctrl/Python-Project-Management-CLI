@@ -1,1 +1,1 @@
-# No external dependencies required.
+rich==13.7.1

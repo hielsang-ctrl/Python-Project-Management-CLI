@@ -1,112 +1,177 @@
+from rich.console import Console
+from rich.table import Table
+from rich.panel import Panel
+from rich import box
+
 from models import User, Project, Task
-from utils.storage import save, next_id
+from utils.storage import save
+from utils.helpers import find_user, find_project, find_task
+from utils.logger import get_logger
+
+console = Console()
+log = get_logger(__name__)
+
+STATUS_COLORS = {
+    "todo":        "yellow",
+    "in_progress": "blue",
+    "done":        "green",
+}
+
+def _status_badge(status: str) -> str:
+    color = STATUS_COLORS.get(status, "white")
+    return f"[{color}]{status}[/{color}]"
+
+
+# ── Users ────────────────────────────────────────────────────────────────────
 
 def add_user(db, args):
-    # add-user <name> <email>
-    if len(args) < 2:
-        print("Usage: add-user <name> <email>"); return
-    user = User(id=next_id(db["users"]), name=args[0], email=args[1])
+    log.debug("add_user: name=%s email=%s", args.name, args.email)
+    user = User(id=User.next_id(), name=args.name, email=args.email)
     db["users"].append(user)
     save(db)
-    print(f"User created: [{user.id}] {user.name} ({user.email})")
+    console.print(Panel(f"[bold green]User created[/bold green]\n{user}", expand=False))
 
 def list_users(db, _):
+    log.debug("list_users: count=%d", len(db["users"]))
     if not db["users"]:
-        print("No users found."); return
+        console.print("[yellow]No users found.[/yellow]"); return
+    table = Table(box=box.ROUNDED, highlight=True)
+    table.add_column("ID",    style="cyan",  justify="right")
+    table.add_column("Name",  style="white")
+    table.add_column("Email", style="dim")
     for u in db["users"]:
-        print(f"  [{u.id}] {u.name}  email={u.email}")
+        table.add_row(str(u.id), u.name, u.email)
+    console.print(table)
+
+
+# ── Projects ─────────────────────────────────────────────────────────────────
 
 def add_project(db, args):
-    # add-project <user_id> <due_date> <title> | <description>
-    if len(args) < 4 or "|" not in args:
-        print("Usage: add-project <user_id> <due_date> <title> | <description>"); return
-    uid = int(args[0])
-    if not any(u.id == uid for u in db["users"]):
-        print(f"User {uid} not found."); return
-    due_date = args[1]
-    sep = args.index("|")
-    title = " ".join(args[2:sep])
-    description = " ".join(args[sep + 1:])
+    log.debug("add_project: owner_id=%d title=%s", args.owner_id, args.title)
+    owner = find_user(db, args.owner_id)
+    if not owner:
+        console.print(f"[red]User {args.owner_id} not found.[/red]"); return
     project = Project(
-        id=next_id(db["projects"]), title=title, description=description,
-        due_date=due_date, owner_id=uid
+        id=Project.next_id(), title=args.title, description=args.description,
+        due_date=args.due_date, owner_id=args.owner_id
     )
     db["projects"].append(project)
     save(db)
-    print(f"Project created: [{project.id}] {project.title}  due={project.due_date}")
+    console.print(Panel(
+        f"[bold green]Project created[/bold green]\n"
+        f"[cyan][{project.id}][/cyan] {project.title}  "
+        f"due=[magenta]{project.due_date}[/magenta]  owner=[white]{owner.name}[/white]\n"
+        f"[dim]{project.description}[/dim]",
+        expand=False
+    ))
 
 def list_projects(db, _):
+    log.debug("list_projects: count=%d", len(db["projects"]))
     if not db["projects"]:
-        print("No projects found."); return
+        console.print("[yellow]No projects found.[/yellow]"); return
+    table = Table(box=box.ROUNDED, highlight=True)
+    table.add_column("ID",          style="cyan",    justify="right")
+    table.add_column("Title",       style="white")
+    table.add_column("Due Date",    style="magenta")
+    table.add_column("Owner",       style="green")
+    table.add_column("Tasks",       justify="right")
+    table.add_column("Description", style="dim")
     for p in db["projects"]:
-        owner = next((u.name for u in db["users"] if u.id == p.owner_id), "?")
-        print(f"  [{p.id}] {p.title}  due={p.due_date}  owner={owner}  tasks={len(p.tasks)}")
-        print(f"       {p.description}")
+        owner = find_user(db, p.owner_id)
+        table.add_row(
+            str(p.id), p.title, p.due_date,
+            owner.name if owner else "?",
+            str(len(p.tasks)), p.description
+        )
+    console.print(table)
 
 def user_projects(db, args):
-    if not args:
-        print("Usage: user-projects <user_id>"); return
-    uid = int(args[0])
-    matches = [p for p in db["projects"] if p.owner_id == uid]
+    log.debug("user_projects: user_id=%d", args.user_id)
+    user = find_user(db, args.user_id)
+    if not user:
+        console.print(f"[red]User {args.user_id} not found.[/red]"); return
+    matches = user.get_projects(db["projects"])
     if not matches:
-        print(f"No projects for user {uid}."); return
+        console.print(f"[yellow]No projects for user {args.user_id}.[/yellow]"); return
+    table = Table(title=f"Projects for {user.name}", box=box.ROUNDED)
+    table.add_column("ID",       style="cyan", justify="right")
+    table.add_column("Title",    style="white")
+    table.add_column("Due Date", style="magenta")
+    table.add_column("Tasks",    justify="right")
     for p in matches:
-        print(f"  [{p.id}] {p.title}  due={p.due_date}  tasks={len(p.tasks)}")
+        table.add_row(str(p.id), p.title, p.due_date, str(len(p.tasks)))
+    console.print(table)
 
 def search_projects(db, args):
-    if not args:
-        print("Usage: search-projects <keyword>"); return
-    kw = " ".join(args).lower()
+    log.debug("search_projects: keyword=%s", args.keyword)
+    kw = args.keyword.lower()
     matches = [p for p in db["projects"] if kw in p.title.lower() or kw in p.description.lower()]
     if not matches:
-        print("No matching projects."); return
+        console.print("[yellow]No matching projects.[/yellow]"); return
+    table = Table(title=f'Search: "{args.keyword}"', box=box.ROUNDED)
+    table.add_column("ID",       style="cyan", justify="right")
+    table.add_column("Title",    style="white")
+    table.add_column("Owner",    style="green")
+    table.add_column("Due Date", style="magenta")
     for p in matches:
-        owner = next((u.name for u in db["users"] if u.id == p.owner_id), "?")
-        print(f"  [{p.id}] {p.title}  owner={owner}")
+        owner = find_user(db, p.owner_id)
+        table.add_row(str(p.id), p.title, owner.name if owner else "?", p.due_date)
+    console.print(table)
+
+
+# ── Tasks ────────────────────────────────────────────────────────────────────
 
 def add_task(db, args):
-    # add-task <project_id> <assigned_to_user_id> <title>
-    if len(args) < 3:
-        print("Usage: add-task <project_id> <assigned_to_user_id> <title>"); return
-    pid, assigned_to_id = int(args[0]), int(args[1])
-    project = next((p for p in db["projects"] if p.id == pid), None)
+    log.debug("add_task: project_id=%d title=%s", args.project_id, args.title)
+    project = find_project(db, args.project_id)
     if not project:
-        print(f"Project {pid} not found."); return
-    assigned_user = next((u for u in db["users"] if u.id == assigned_to_id), None)
-    if not assigned_user:
-        print(f"User {assigned_to_id} not found."); return
-    task = Task(id=next_id(project.tasks), title=" ".join(args[2:]), assigned_to_id=assigned_to_id)
-    project.tasks.append(task)
+        console.print(f"[red]Project {args.project_id} not found.[/red]"); return
+    task = Task(id=Task.next_id(), title=args.title, assigned_to=args.assigned_to)
+    project.add_task(task)
     save(db)
-    print(f"Task added: [{task.id}] {task.title}  assigned_to={assigned_user.name}")
+    console.print(Panel(
+        f"[bold green]Task added[/bold green]\n"
+        f"[cyan][{task.id}][/cyan] {task.title}  "
+        f"status={_status_badge(task.status)}  assigned_to=[white]{task.assigned_to}[/white]",
+        expand=False
+    ))
 
 def update_task(db, args):
-    # update-task <project_id> <task_id> <status>
-    if len(args) != 3:
-        print("Usage: update-task <project_id> <task_id> <todo|in_progress|done>"); return
-    pid, tid, status = int(args[0]), int(args[1]), args[2]
-    if status not in ("todo", "in_progress", "done"):
-        print("Status must be: todo, in_progress, or done"); return
-    project = next((p for p in db["projects"] if p.id == pid), None)
+    log.debug("update_task: project_id=%d task_id=%d status=%s", args.project_id, args.task_id, args.status)
+    project = find_project(db, args.project_id)
     if not project:
-        print(f"Project {pid} not found."); return
-    task = next((t for t in project.tasks if t.id == tid), None)
+        console.print(f"[red]Project {args.project_id} not found.[/red]"); return
+    task = find_task(project, args.task_id)
     if not task:
-        print(f"Task {tid} not found."); return
-    task.status = status
+        console.print(f"[red]Task {args.task_id} not found.[/red]"); return
+    task.update_status(args.status)
     save(db)
-    print(f"Task [{tid}] status updated to '{status}'")
+    console.print(f"Task [[cyan]{task.id}[/cyan]] status → {_status_badge(task.status)}")
+
+def complete_task(db, args):
+    log.debug("complete_task: project_id=%d task_id=%d", args.project_id, args.task_id)
+    project = find_project(db, args.project_id)
+    if not project:
+        console.print(f"[red]Project {args.project_id} not found.[/red]"); return
+    task = find_task(project, args.task_id)
+    if not task:
+        console.print(f"[red]Task {args.task_id} not found.[/red]"); return
+    task.complete()
+    save(db)
+    console.print(f"Task [[cyan]{task.id}[/cyan]] [bold]'{task.title}'[/bold] → {_status_badge('done')}")
 
 def list_tasks(db, args):
-    if not args:
-        print("Usage: list-tasks <project_id>"); return
-    pid = int(args[0])
-    project = next((p for p in db["projects"] if p.id == pid), None)
+    log.debug("list_tasks: project_id=%d", args.project_id)
+    project = find_project(db, args.project_id)
     if not project:
-        print(f"Project {pid} not found."); return
+        console.print(f"[red]Project {args.project_id} not found.[/red]"); return
     if not project.tasks:
-        print("No tasks in this project."); return
+        console.print("[yellow]No tasks in this project.[/yellow]"); return
+    table = Table(title=f"Tasks — {project.title}", box=box.ROUNDED)
+    table.add_column("ID",          style="cyan", justify="right")
+    table.add_column("Title",       style="white")
+    table.add_column("Status")
+    table.add_column("Assigned To", style="green")
     for t in project.tasks:
-        assigned_user = next((u for u in db["users"] if u.id == t.assigned_to_id), None)
-        assigned_to = assigned_user.name if assigned_user else f"user:{t.assigned_to_id}"
-        print(f"  [{t.id}] {t.title}  status={t.status}  assigned_to={assigned_to}")
+        table.add_row(str(t.id), t.title, _status_badge(t.status), t.assigned_to)
+    console.print(table)
