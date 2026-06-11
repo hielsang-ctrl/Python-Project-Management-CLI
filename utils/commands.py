@@ -22,7 +22,8 @@ def _status_badge(status: str) -> str:
     return f"[{color}]{status}[/{color}]"
 
 
-# ── Users ────────────────────────────────────────────────────────────────────
+# ── Users
+
 
 def add_user(db, args):
     log.debug("add_user: name=%s email=%s", args.name, args.email)
@@ -44,7 +45,7 @@ def list_users(db, _):
     console.print(table)
 
 
-# ── Projects ─────────────────────────────────────────────────────────────────
+# ── Projects 
 
 def add_project(db, args):
     log.debug("add_project: owner_id=%d title=%s", args.owner_id, args.title)
@@ -119,7 +120,7 @@ def search_projects(db, args):
     console.print(table)
 
 
-# ── Tasks ────────────────────────────────────────────────────────────────────
+# ── Tasks 
 
 def add_task(db, args):
     log.debug("add_task: project_id=%d title=%s", args.project_id, args.title)
